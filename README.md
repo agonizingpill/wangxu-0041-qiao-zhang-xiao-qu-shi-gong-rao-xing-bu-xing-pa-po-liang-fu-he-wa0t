@@ -20,4 +20,15 @@ curl http://127.0.0.1:18620/health
 
 Tobit 用标准正态似然拟合恰测高度，对达到 450 cm 的观测使用超过上限的概率。特征是图纸坡度乘坡段长度。删失预测取超过 450 cm 的条件期望。最终告示采用实测补录值，保留预测和原截断表示供复核。
 
+## 估计能不能判准超限：回验批次
+
+`POST /backtests` 按封路许可开一个回验批次，冻结截止时点 `cutoff_at`（缺省为当前时刻）下该许可的全部绕行、它们的原始坡段读数，以及可当准数的巡查。运行 `POST /backtests/{id}/score` 打分，`GET /backtests/{id}` 汇总，`GET /backtests/{id}/detours/{code}` 单条详查。
+
+- 准数：必须走完全程（`observed_through` 覆盖全部坡段）且每一段顶格抄表都有长量程补测。半程或漏补测的巡查仍留在批次里，`trusted=false`、`trust_reason` 说明缘由，但不参与判定。
+- 防泄漏：验证某条绕行时，模型只用同许可下**其它**绕行的原始读数拟合；凡起止路口与待验绕行任一段相同（不分方向）的坡段一律剔除，既不拟合也不验收自己。`excluded_legs` 记下被剔除的条数。
+- 交叉绕行：一批可以验多条绕行，每条各自重拟合；被验绕行本身永远不进自己的训练集，相邻坡段只可能整体剔除，不会把成绩抬高。
+- 样本不足：剔除重叠坡段后不足 12 条、少于 2 条顶格读数或少于 6 条恰测读数（或拟合不收敛、准数互相矛盾）时，该绕行判 `unverified`，`reason_code`/`reason` 写明缘由。
+- 批次一致：打分只读冻结行，重跑同一批样本与超限结论不变；`cutoff_at` 之后才到的巡查不入本批，留给下一批（按许可开新批次即可）。
+- 判定：`accurate` 表示模型与准数对"是否超过 `rise_budget_cm`"结论一致，`inaccurate` 表示相反。汇总给出 `accuracy`（只按已判定的条数计）。
+
 五服务由 Python 3.11/FastAPI、PostgreSQL 16、Redis、worker 和 Nginx 组成。业务在 `backend/domain`，表约束在 `backend/migrations`，种子在 `backend/scripts/seed_demo.py`。角色见 `001_core.sql` 及 API 依赖，流转见 `010_road_closures.sql`、`grade_profiles.py`、`notice_gate.py`。本地开发通过 `pip install -r backend/requirements.txt` 安装，配置数据库、Redis、JWT，在 `backend` 启动 `uvicorn main:app` 和 `python -m core.queue_worker`。所有路线与阈值均为模拟班次。许可证见 [LICENSE](LICENSE)。
